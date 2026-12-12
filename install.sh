@@ -116,9 +116,9 @@ if [ "${OS}" = "darwin" ]; then
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0.0</string>
+  <string>2.1.0</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSUIElement</key>
@@ -175,8 +175,9 @@ echo "Готово! Запускайте «Antigravity 2.0»."
 echo "Полезные команды:"
 echo "  antigravity-proxy config     — изменить прокси"
 echo "  antigravity-proxy test       — проверить соединение и выходной IP"
-echo "  antigravity-proxy status     — проверить статус прокси-сессии"
-echo "  antigravity-proxy uninstall  — удалить обёртку Antigravity 2.0"
+echo "  antigravity-proxy status            — проверить статус прокси-сессии и Kill Switch"
+echo "  antigravity-proxy kill-switch on|off — включить/выключить Kill Switch (вкл по умолчанию)"
+echo "  antigravity-proxy uninstall         — удалить обёртку Antigravity 2.0"
 if [[ ":${PATH}:" != *":${BIN_DIR}:"* ]]; then
   echo ""
   echo "Подсказка: добавьте ~/.local/bin в PATH:"

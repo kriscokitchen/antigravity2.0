@@ -88,5 +88,6 @@ Write-Host "Готово! Запускайте «Antigravity 2.0» с Рабоч
 Write-Host "Полезные команды (в PowerShell):"
 Write-Host "  antigravity-proxy config     — изменить прокси"
 Write-Host "  antigravity-proxy test       — проверить соединение и выходной IP"
-Write-Host "  antigravity-proxy status     — проверить статус прокси-сессии"
-Write-Host "  antigravity-proxy uninstall  — удалить обёртку Antigravity 2.0"
+Write-Host "  antigravity-proxy status            — проверить статус прокси-сессии и Kill Switch"
+Write-Host "  antigravity-proxy kill-switch on|off — включить/выключить Kill Switch (вкл по умолчанию)"
+Write-Host "  antigravity-proxy uninstall         — удалить обёртку Antigravity 2.0"

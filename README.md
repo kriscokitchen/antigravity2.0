@@ -12,6 +12,10 @@
 - **Единый статический бинарник (Go stdlib, 0 зависимостей)** для macOS (ARM64/Intel), Windows (x64/ARM64) и Linux (x64/ARM64).
 - **Умная обработка single-instance lock**: если обычный Antigravity уже запущен без прокси, предлагает перезапустить его через прокси.
 - **Pre-flight проверка** при установке и запуске (показывает выходной IP и задержку).
+- **Встроенный Kill Switch (включён по умолчанию)**:
+  - Блокирует запуск, если прокси недоступен.
+  - Блокирует прямой DNS-выход Chromium мимо прокси (`--host-resolver-rules`).
+  - В фоне следит за состоянием прокси: при падении (2 провала проверки подряд) мгновенно рвёт все активные соединения моста, останавливает Antigravity и показывает уведомление, чтобы трафик не ушёл напрямую.
 - **Защита от утечек**: `--disable-quic`, `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, `NO_PROXY=localhost,127.0.0.1,::1,.local`, креды хранятся локально (`chmod 600`) и никогда не передаются в аргументы процесса.
 
 ## Быстрая установка
@@ -29,7 +33,8 @@ irm https://raw.githubusercontent.com/kriscokitchen/antigravity2.0/main/install.
 ## Команды CLI
 - `antigravity-proxy config` — настроить или сменить прокси
 - `antigravity-proxy test` — проверить соединение и выходной IP
-- `antigravity-proxy status` — проверить статус текущей сессии
+- `antigravity-proxy status` — проверить статус текущей сессии и Kill Switch
+- `antigravity-proxy kill-switch on|off` — включить или выключить Kill Switch (по умолчанию включён)
 - `antigravity-proxy uninstall` — полностью удалить **Antigravity 2.0**
 
 ## Сборка и релиз

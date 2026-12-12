@@ -11,15 +11,24 @@ import (
 )
 
 const (
-	AppVersion        = "2.0.0"
+	AppVersion        = "2.1.0"
 	NoProxyValue      = "localhost,127.0.0.1,::1,.local"
 	ChromiumBypass    = "localhost;127.0.0.1;[::1];<local>"
+	ChromiumHostRules = "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1"
 )
 
 type Config struct {
-	ProxyURL  string `json:"proxy_url"`
-	AppBin    string `json:"app_bin"`
-	UpdatedAt int64  `json:"updated_at"`
+	ProxyURL   string `json:"proxy_url"`
+	AppBin     string `json:"app_bin"`
+	KillSwitch *bool  `json:"kill_switch,omitempty"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+func (c *Config) KillSwitchEnabled() bool {
+	if c == nil || c.KillSwitch == nil {
+		return true // enabled by default (fail-closed)
+	}
+	return *c.KillSwitch
 }
 
 type State struct {
@@ -27,6 +36,7 @@ type State struct {
 	AppPID      int    `json:"app_pid"`
 	BridgePort  int    `json:"bridge_port"`
 	Upstream    string `json:"upstream"`
+	KillSwitch  bool   `json:"kill_switch"`
 	StartedAt   int64  `json:"started_at"`
 }
 
@@ -86,11 +96,30 @@ func saveConfig(proxyURL, appBin string) error {
 	if appBin == "" {
 		appBin = detectAntigravityBin()
 	}
-	cfg := Config{
-		ProxyURL:  proxyURL,
-		AppBin:    appBin,
-		UpdatedAt: time.Now().Unix(),
+	ks := true
+	if prev, err := loadConfig(); err == nil && prev != nil && prev.KillSwitch != nil {
+		ks = *prev.KillSwitch
 	}
+	cfg := Config{
+		ProxyURL:   proxyURL,
+		AppBin:     appBin,
+		KillSwitch: &ks,
+		UpdatedAt:  time.Now().Unix(),
+	}
+	return writeConfigStruct(&cfg)
+}
+
+func setKillSwitch(enabled bool) error {
+	cfg, err := loadConfig()
+	if err != nil || cfg == nil {
+		return fmt.Errorf("конфиг не найден — сначала выполните: antigravity-proxy config")
+	}
+	cfg.KillSwitch = &enabled
+	cfg.UpdatedAt = time.Now().Unix()
+	return writeConfigStruct(cfg)
+}
+
+func writeConfigStruct(cfg *Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

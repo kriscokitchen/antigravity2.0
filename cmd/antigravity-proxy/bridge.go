@@ -282,21 +282,59 @@ func dialHTTPConnectTunnel(ctx context.Context, up *UpstreamProxy, targetHost st
 	return conn, nil
 }
 
-// LocalBridge is a local unauthenticated HTTP CONNECT + plain HTTP forwarder.
+// LocalBridge is a local unauthenticated HTTP CONNECT + plain HTTP forwarder
+// with active connection tracking and a fail-closed Kill Switch.
 type LocalBridge struct {
-	upstream  *UpstreamProxy
-	listener  net.Listener
-	server    *http.Server
-	port      int
-	connCount atomic.Int64
-	onConnect func(host string, port int, count int64)
+	upstream     *UpstreamProxy
+	listener     net.Listener
+	server       *http.Server
+	port         int
+	connCount    atomic.Int64
+	blocked      atomic.Bool
+	connsMu      sync.Mutex
+	activeConns  map[net.Conn]struct{}
+	onConnect    func(host string, port int, count int64)
+	onUpstreamErr func(err error)
 }
 
-func NewLocalBridge(upstream *UpstreamProxy, onConnect func(host string, port int, count int64)) *LocalBridge {
+func NewLocalBridge(
+	upstream *UpstreamProxy,
+	onConnect func(host string, port int, count int64),
+	onUpstreamErr func(err error),
+) *LocalBridge {
 	return &LocalBridge{
-		upstream:  upstream,
-		onConnect: onConnect,
+		upstream:      upstream,
+		activeConns:   make(map[net.Conn]struct{}),
+		onConnect:     onConnect,
+		onUpstreamErr: onUpstreamErr,
 	}
+}
+
+func (b *LocalBridge) trackConn(c net.Conn) {
+	b.connsMu.Lock()
+	b.activeConns[c] = struct{}{}
+	b.connsMu.Unlock()
+}
+
+func (b *LocalBridge) untrackConn(c net.Conn) {
+	b.connsMu.Lock()
+	delete(b.activeConns, c)
+	b.connsMu.Unlock()
+}
+
+// ActivateKillSwitch immediately blocks all new requests and drops every active tunnel.
+func (b *LocalBridge) ActivateKillSwitch() {
+	b.blocked.Store(true)
+	b.connsMu.Lock()
+	for c := range b.activeConns {
+		_ = c.Close()
+	}
+	b.activeConns = make(map[net.Conn]struct{})
+	b.connsMu.Unlock()
+}
+
+func (b *LocalBridge) IsBlocked() bool {
+	return b.blocked.Load()
 }
 
 func (b *LocalBridge) Start() (int, error) {
@@ -328,6 +366,10 @@ func (b *LocalBridge) Stop() {
 }
 
 func (b *LocalBridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if b.blocked.Load() {
+		http.Error(w, "Kill Switch active: upstream proxy is down", http.StatusServiceUnavailable)
+		return
+	}
 	if r.Method == http.MethodConnect {
 		b.handleConnect(w, r)
 		return
@@ -354,6 +396,9 @@ func (b *LocalBridge) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	upConn, err := dialUpstreamTunnel(r.Context(), b.upstream, host, port)
 	if err != nil {
+		if b.onUpstreamErr != nil {
+			b.onUpstreamErr(err)
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -369,6 +414,21 @@ func (b *LocalBridge) handleConnect(w http.ResponseWriter, r *http.Request) {
 		_ = upConn.Close()
 		return
 	}
+
+	if b.blocked.Load() {
+		_ = upConn.Close()
+		_ = clientConn.Close()
+		return
+	}
+
+	b.trackConn(upConn)
+	b.trackConn(clientConn)
+	defer func() {
+		b.untrackConn(upConn)
+		b.untrackConn(clientConn)
+		_ = upConn.Close()
+		_ = clientConn.Close()
+	}()
 
 	_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
 
@@ -392,8 +452,6 @@ func (b *LocalBridge) handleConnect(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	wg.Wait()
-	_ = upConn.Close()
-	_ = clientConn.Close()
 }
 
 func (b *LocalBridge) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
@@ -440,6 +498,9 @@ func (b *LocalBridge) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := transport.RoundTrip(outReq)
 	if err != nil {
+		if b.onUpstreamErr != nil {
+			b.onUpstreamErr(err)
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -454,11 +515,24 @@ func (b *LocalBridge) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
+// QuickCheckUpstream performs a fast tunnel handshake check (no heavy HTTP body)
+// against gstatic.com:443 through the upstream proxy for the Kill Switch watchdog.
+func QuickCheckUpstream(up *UpstreamProxy, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := dialUpstreamTunnel(ctx, up, "www.gstatic.com", 443)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
+}
+
 // TestUpstreamProxy starts a temporary LocalBridge and performs a real HTTPS GET
 // to api.ipify.org through it, returning (exitIP, latencyMS, err).
 func TestUpstreamProxy(up *UpstreamProxy, timeout time.Duration) (string, int64, error) {
 	t0 := time.Now()
-	bridge := NewLocalBridge(up, nil)
+	bridge := NewLocalBridge(up, nil, nil)
 	port, err := bridge.Start()
 	if err != nil {
 		return "", 0, err

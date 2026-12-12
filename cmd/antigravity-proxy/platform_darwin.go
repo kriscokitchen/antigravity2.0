@@ -188,6 +188,7 @@ func platformUninstallPaths() []string {
 	return []string{
 		"/Applications/Antigravity 2.0.app",
 		filepath.Join(home, "Applications", "Antigravity 2.0.app"),
+		filepath.Join(home, "Desktop", "Antigravity 2.0.app"),
 		"/Applications/Antigravity Proxy.app",
 		filepath.Join(home, "Applications", "Antigravity Proxy.app"),
 		filepath.Join(home, ".local", "bin", "antigravity-proxy"),
