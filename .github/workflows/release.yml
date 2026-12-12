@@ -1,0 +1,49 @@
+name: Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Build cross-platform binaries
+        run: |
+          mkdir -p dist
+
+          # macOS (Apple Silicon & Intel)
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o dist/antigravity-proxy-darwin-arm64 ./cmd/antigravity-proxy
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o dist/antigravity-proxy-darwin-amd64 ./cmd/antigravity-proxy
+
+          # Linux (x64 & ARM64)
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dist/antigravity-proxy-linux-amd64 ./cmd/antigravity-proxy
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o dist/antigravity-proxy-linux-arm64 ./cmd/antigravity-proxy
+
+          # Windows (CLI console + GUI zero-flash launcher)
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o dist/antigravity-proxy-windows-amd64.exe ./cmd/antigravity-proxy
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -o dist/antigravity-proxy-gui-windows-amd64.exe ./cmd/antigravity-proxy
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags="-s -w" -o dist/antigravity-proxy-windows-arm64.exe ./cmd/antigravity-proxy
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags="-s -w -H=windowsgui" -o dist/antigravity-proxy-gui-windows-arm64.exe ./cmd/antigravity-proxy
+
+          cd dist && sha256sum * > checksums.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*

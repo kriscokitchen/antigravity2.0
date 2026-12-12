@@ -1,0 +1,5 @@
+dist/
+*.log
+config.json
+state.json
+.DS_Store
