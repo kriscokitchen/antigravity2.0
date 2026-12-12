@@ -30,14 +30,22 @@ const (
 	idCancel          = 2
 )
 
-func detectAntigravityBin() string {
+func detectAppBin(target string) string {
 	localAppData := os.Getenv("LOCALAPPDATA")
 	programFiles := os.Getenv("ProgramFiles")
-	candidates := []string{
-		filepath.Join(localAppData, "Programs", "Antigravity", "Antigravity.exe"),
-		filepath.Join(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe"),
-		filepath.Join(localAppData, "Antigravity", "Antigravity.exe"),
-		filepath.Join(programFiles, "Antigravity", "Antigravity.exe"),
+	var candidates []string
+	if target == TargetVSCode {
+		candidates = []string{
+			filepath.Join(localAppData, "Programs", "Microsoft VS Code", "Code.exe"),
+			filepath.Join(programFiles, "Microsoft VS Code", "Code.exe"),
+		}
+	} else {
+		candidates = []string{
+			filepath.Join(localAppData, "Programs", "Antigravity", "Antigravity.exe"),
+			filepath.Join(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe"),
+			filepath.Join(localAppData, "Antigravity", "Antigravity.exe"),
+			filepath.Join(programFiles, "Antigravity", "Antigravity.exe"),
+		}
 	}
 	for _, p := range candidates {
 		if p != "" {
@@ -47,6 +55,20 @@ func detectAntigravityBin() string {
 		}
 	}
 	return ""
+}
+
+func windowsImageName(target string) string {
+	if target == TargetVSCode {
+		return "Code.exe"
+	}
+	return "Antigravity.exe"
+}
+
+func windowsProcessName(target string) string {
+	if target == TargetVSCode {
+		return "Code"
+	}
+	return "Antigravity"
 }
 
 func pidAlive(pid int) bool {
@@ -66,8 +88,9 @@ func pidAlive(pid int) bool {
 	return code == 259 // STILL_ACTIVE
 }
 
-func findRunningAntigravityPIDs() []int {
-	cmd := exec.Command("tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/FO", "CSV", "/NH")
+func findRunningAppPIDs(target string) []int {
+	img := windowsImageName(target)
+	cmd := exec.Command("tasklist", "/FI", "IMAGENAME eq "+img, "/FO", "CSV", "/NH")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.Output()
 	if err != nil {
@@ -75,9 +98,10 @@ func findRunningAntigravityPIDs() []int {
 	}
 	var pids []int
 	self := os.Getpid()
+	prefix := `"` + img + `"`
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, `"Antigravity.exe"`) {
+		if !strings.HasPrefix(strings.ToLower(line), strings.ToLower(prefix)) {
 			continue
 		}
 		parts := strings.Split(line, `","`)
@@ -91,30 +115,34 @@ func findRunningAntigravityPIDs() []int {
 	return pids
 }
 
-func activateAntigravityWindow() {
-	ps := `Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);'; $p=Get-Process Antigravity -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1; if($p){[N.W]::SetForegroundWindow($p.MainWindowHandle)}`
+func activateAppWindow(target string) {
+	ps := fmt.Sprintf(
+		`Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);'; $p=Get-Process %s -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1; if($p){[N.W]::SetForegroundWindow($p.MainWindowHandle)}`,
+		windowsProcessName(target),
+	)
 	cmd := exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = cmd.Run()
 }
 
-func quitRunningAntigravity(timeout time.Duration) bool {
-	cmd := exec.Command("taskkill", "/IM", "Antigravity.exe")
+func quitRunningApp(target string, timeout time.Duration) bool {
+	img := windowsImageName(target)
+	cmd := exec.Command("taskkill", "/IM", img)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = cmd.Run()
 
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if len(findRunningAntigravityPIDs()) == 0 {
+		if len(findRunningAppPIDs(target)) == 0 {
 			return true
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	force := exec.Command("taskkill", "/F", "/IM", "Antigravity.exe")
+	force := exec.Command("taskkill", "/F", "/IM", img)
 	force.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = force.Run()
 	time.Sleep(500 * time.Millisecond)
-	return len(findRunningAntigravityPIDs()) == 0
+	return len(findRunningAppPIDs(target)) == 0
 }
 
 func messageBox(title, message string, flags uintptr) int {
@@ -130,14 +158,12 @@ func guiAlert(title, message string, buttons []string, defaultBtn string) string
 		messageBox(title, message, mbOK|mbIconInformation)
 		return buttons[0]
 	case 2:
-		// Convention: buttons[0] = cancel/no, buttons[1] = confirm/yes
 		ret := messageBox(title, message, mbYesNo|mbIconWarning)
 		if ret == idYes {
 			return buttons[1]
 		}
 		return buttons[0]
 	default:
-		// 3 buttons: [Cancel, Action1 (Yes), Action2 (No)]
 		msg := fmt.Sprintf("%s\n\nДа — %s\nНет — %s\nОтмена — %s", message, buttons[1], buttons[2], buttons[0])
 		ret := messageBox(title, msg, mbYesNoCancel|mbIconWarning)
 		switch ret {
@@ -154,7 +180,7 @@ func guiAlert(title, message string, buttons []string, defaultBtn string) string
 func guiPromptProxy(defaultURL string) (string, bool) {
 	esc := strings.ReplaceAll(defaultURL, "'", "''")
 	ps := fmt.Sprintf(
-		`Add-Type -AssemblyName Microsoft.VisualBasic; $v = [Microsoft.VisualBasic.Interaction]::InputBox('Введите адрес прокси (SOCKS5 или HTTP):' + [Environment]::NewLine + 'socks5://login:password@1.2.3.4:62987', 'Antigravity 2.0 — Настройка', '%s'); Write-Output $v`,
+		`Add-Type -AssemblyName Microsoft.VisualBasic; $v = [Microsoft.VisualBasic.Interaction]::InputBox('Введите адрес прокси (SOCKS5 или HTTP):' + [Environment]::NewLine + 'socks5://login:password@1.2.3.4:62987', 'Настройка прокси', '%s'); Write-Output $v`,
 		esc,
 	)
 	cmd := exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps)
@@ -178,5 +204,7 @@ func platformUninstallPaths() []string {
 		filepath.Join(localAppData, "antigravity-proxy"),
 		filepath.Join(userProfile, "Desktop", "Antigravity 2.0.lnk"),
 		filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Antigravity 2.0.lnk"),
+		filepath.Join(userProfile, "Desktop", "VS Code 2.0.lnk"),
+		filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "VS Code 2.0.lnk"),
 	}
 }

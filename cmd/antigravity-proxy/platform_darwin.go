@@ -13,15 +13,44 @@ import (
 	"time"
 )
 
-func detectAntigravityBin() string {
+func detectAppBin(target string) string {
 	home, _ := os.UserHomeDir()
+	if target == TargetVSCode {
+		candidates := []string{
+			"/Applications/Visual Studio Code.app",
+			filepath.Join(home, "Applications", "Visual Studio Code.app"),
+			filepath.Join(home, "Desktop", "Visual Studio Code.app"),
+		}
+		for _, app := range candidates {
+			// Check CFBundleExecutable first, then known binary names (Code / Electron)
+			plist := filepath.Join(app, "Contents", "Info.plist")
+			if out, err := exec.Command("defaults", "read", plist, "CFBundleExecutable").Output(); err == nil {
+				execName := strings.TrimSpace(string(out))
+				if execName != "" {
+					p := filepath.Join(app, "Contents", "MacOS", execName)
+					if _, err := os.Stat(p); err == nil {
+						return p
+					}
+				}
+			}
+			for _, name := range []string{"Code", "Electron"} {
+				p := filepath.Join(app, "Contents", "MacOS", name)
+				if _, err := os.Stat(p); err == nil {
+					return p
+				}
+			}
+		}
+		return ""
+	}
+
+	// Default: Antigravity
 	candidates := []string{
 		"/Applications/Antigravity.app",
 		filepath.Join(home, "Applications", "Antigravity.app"),
 		filepath.Join(home, "Desktop", "Antigravity.app"),
 	}
 
-	bestBin := "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+	bestBin := ""
 	bestVer := []int{-1}
 
 	for _, app := range candidates {
@@ -87,7 +116,7 @@ func pidAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-func findRunningAntigravityPIDs() []int {
+func findRunningAppPIDs(target string) []int {
 	out, err := exec.Command("ps", "-axo", "pid=,args=").Output()
 	if err != nil {
 		return nil
@@ -108,37 +137,55 @@ func findRunningAntigravityPIDs() []int {
 			continue
 		}
 		args := strings.Join(fields[1:], " ")
-		if strings.Contains(args, "Antigravity.app/Contents/MacOS/Antigravity") && !strings.Contains(args, "Helper") {
-			pids = append(pids, pid)
+		if strings.Contains(args, "Helper") {
+			continue
+		}
+		if target == TargetVSCode {
+			if strings.Contains(args, "Visual Studio Code.app/Contents/MacOS/") {
+				pids = append(pids, pid)
+			}
+		} else {
+			if strings.Contains(args, "Antigravity.app/Contents/MacOS/Antigravity") {
+				pids = append(pids, pid)
+			}
 		}
 	}
 	return pids
 }
 
-func activateAntigravityWindow() {
-	_ = exec.Command("osascript", "-e", `tell application "Antigravity" to activate`).Run()
+func appleScriptAppName(target string) string {
+	if target == TargetVSCode {
+		return "Visual Studio Code"
+	}
+	return "Antigravity"
 }
 
-func quitRunningAntigravity(timeout time.Duration) bool {
-	_ = exec.Command("osascript", "-e", `tell application "Antigravity" to quit`).Run()
+func activateAppWindow(target string) {
+	script := fmt.Sprintf(`tell application "%s" to activate`, appleScriptAppName(target))
+	_ = exec.Command("osascript", "-e", script).Run()
+}
+
+func quitRunningApp(target string, timeout time.Duration) bool {
+	script := fmt.Sprintf(`tell application "%s" to quit`, appleScriptAppName(target))
+	_ = exec.Command("osascript", "-e", script).Run()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if len(findRunningAntigravityPIDs()) == 0 {
+		if len(findRunningAppPIDs(target)) == 0 {
 			return true
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	for _, pid := range findRunningAntigravityPIDs() {
+	for _, pid := range findRunningAppPIDs(target) {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
 	}
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(findRunningAntigravityPIDs()) == 0 {
+		if len(findRunningAppPIDs(target)) == 0 {
 			return true
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return len(findRunningAntigravityPIDs()) == 0
+	return len(findRunningAppPIDs(target)) == 0
 }
 
 func escapeAppleScript(s string) string {
@@ -173,7 +220,7 @@ func guiAlert(title, message string, buttons []string, defaultBtn string) string
 
 func guiPromptProxy(defaultURL string) (string, bool) {
 	script := fmt.Sprintf(
-		`text returned of (display dialog "Введите адрес прокси (SOCKS5 или HTTP):\n\nПримеры:\nsocks5://login:password@1.2.3.4:62987\nhttp://login:password@1.2.3.4:8080" default answer "%s" with title "Antigravity 2.0 — Настройка" buttons {"Отмена", "Сохранить"} default button "Сохранить")`,
+		`text returned of (display dialog "Введите адрес прокси (SOCKS5 или HTTP):\n\nПримеры:\nsocks5://login:password@1.2.3.4:62987\nhttp://login:password@1.2.3.4:8080" default answer "%s" with title "Настройка прокси" buttons {"Отмена", "Сохранить"} default button "Сохранить")`,
 		escapeAppleScript(defaultURL),
 	)
 	out, err := exec.Command("osascript", "-e", script).Output()
@@ -189,6 +236,9 @@ func platformUninstallPaths() []string {
 		"/Applications/Antigravity 2.0.app",
 		filepath.Join(home, "Applications", "Antigravity 2.0.app"),
 		filepath.Join(home, "Desktop", "Antigravity 2.0.app"),
+		"/Applications/VS Code 2.0.app",
+		filepath.Join(home, "Applications", "VS Code 2.0.app"),
+		filepath.Join(home, "Desktop", "VS Code 2.0.app"),
 		"/Applications/Antigravity Proxy.app",
 		filepath.Join(home, "Applications", "Antigravity Proxy.app"),
 		filepath.Join(home, ".local", "bin", "antigravity-proxy"),

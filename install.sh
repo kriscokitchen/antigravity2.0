@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Antigravity 2.0 — Cross-Platform Installer (macOS & Linux)
+# Antigravity 2.0 & VS Code 2.0 — Cross-Platform Installer (macOS & Linux)
 # Author: KRISCO (Culture Of AI)
 # Usage: curl -fsSL https://raw.githubusercontent.com/kriscokitchen/antigravity2.0/main/install.sh | bash
 
@@ -38,7 +38,7 @@ else
   DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET_NAME}"
 fi
 
-echo "=== Antigravity 2.0 — Установка (${OS}/${ARCH}) ==="
+echo "=== Antigravity 2.0 & VS Code 2.0 — Установка (${OS}/${ARCH}) ==="
 echo ""
 
 mkdir -p "${BIN_DIR}"
@@ -59,7 +59,7 @@ else
   echo "Скачиваю ${ASSET_NAME} из GitHub Releases (${REPO})..."
   if ! curl -fsSL "${DOWNLOAD_URL}" -o "${CLI_TARGET}"; then
     echo "Ошибка: не удалось скачать ${DOWNLOAD_URL}."
-    echo "Проверьте, что релиз опубликован в репозитории ${REPO} (или задайте ANTIGRAVITY_PROXY_REPO)."
+    echo "Проверьте, что релиз опубликован в публичном репозитории ${REPO} (или задайте ANTIGRAVITY_PROXY_REPO)."
     exit 1
   fi
 fi
@@ -71,54 +71,42 @@ if [ "${OS}" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "${CLI_TARGET}" >/dev/null 2>&1 || true
 fi
 
-# 2. Create OS-native app bundle / desktop entry
-if [ "${OS}" = "darwin" ]; then
-  # Find newest Antigravity.app for icon
-  ICON_SRC=""
-  for candidate in "/Applications/Antigravity.app" "${HOME}/Applications/Antigravity.app" "${HOME}/Desktop/Antigravity.app"; do
-    if [ -f "${candidate}/Contents/Resources/icon.icns" ]; then
-      ICON_SRC="${candidate}/Contents/Resources/icon.icns"
-      break
-    fi
-  done
+build_macos_bundle() {
+  local app_name="$1"
+  local bundle_id="$2"
+  local target_flag="$3"
+  local icon_src="$4"
+  local app_base="$5"
 
-  if [ -w "/Applications" ]; then
-    APP_DEST="/Applications/Antigravity 2.0.app"
-    OLD_APP_DEST="/Applications/Antigravity Proxy.app"
-  else
-    mkdir -p "${HOME}/Applications"
-    APP_DEST="${HOME}/Applications/Antigravity 2.0.app"
-    OLD_APP_DEST="${HOME}/Applications/Antigravity Proxy.app"
+  local app_dest="${app_base}/${app_name}.app"
+  rm -rf "${app_dest}"
+  mkdir -p "${app_dest}/Contents/MacOS" "${app_dest}/Contents/Resources"
+
+  if [ -n "${icon_src}" ] && [ -f "${icon_src}" ]; then
+    cp "${icon_src}" "${app_dest}/Contents/Resources/icon.icns"
   fi
 
-  rm -rf "${APP_DEST}" "${OLD_APP_DEST}"
-  mkdir -p "${APP_DEST}/Contents/MacOS" "${APP_DEST}/Contents/Resources"
-
-  if [ -n "${ICON_SRC}" ]; then
-    cp "${ICON_SRC}" "${APP_DEST}/Contents/Resources/icon.icns"
-  fi
-
-  cat > "${APP_DEST}/Contents/Info.plist" <<'PLIST'
+  cat > "${app_dest}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleDisplayName</key>
-  <string>Antigravity 2.0</string>
+  <string>${app_name}</string>
   <key>CFBundleName</key>
-  <string>Antigravity 2.0</string>
+  <string>${app_name}</string>
   <key>CFBundleExecutable</key>
   <string>launcher</string>
   <key>CFBundleIconFile</key>
   <string>icon.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>com.krisco.antigravity-2-0</string>
+  <string>${bundle_id}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.1.0</string>
+  <string>2.2.0</string>
   <key>CFBundleVersion</key>
-  <string>2</string>
+  <string>3</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSUIElement</key>
@@ -127,33 +115,90 @@ if [ "${OS}" = "darwin" ]; then
 </plist>
 PLIST
 
-  cat > "${APP_DEST}/Contents/MacOS/launcher" <<EOF
+  cat > "${app_dest}/Contents/MacOS/launcher" <<EOF
 #!/usr/bin/env bash
 mkdir -p "\${HOME}/.config/antigravity-proxy"
-exec "${CLI_TARGET}" launch --gui "\$@" >> "\${HOME}/.config/antigravity-proxy/boot.log" 2>&1
+exec "${CLI_TARGET}" launch --target ${target_flag} --gui "\$@" >> "\${HOME}/.config/antigravity-proxy/boot.log" 2>&1
 EOF
-  chmod 755 "${APP_DEST}/Contents/MacOS/launcher"
-  touch "${APP_DEST}"
+  chmod 755 "${app_dest}/Contents/MacOS/launcher"
+  touch "${app_dest}"
+  echo "Установлено приложение: ${app_dest}"
+}
 
-  echo "Установлено приложение: ${APP_DEST}"
+# 2. Create OS-native app bundles / desktop entries for every detected editor
+if [ "${OS}" = "darwin" ]; then
+  if [ -w "/Applications" ]; then
+    APP_BASE="/Applications"
+  else
+    mkdir -p "${HOME}/Applications"
+    APP_BASE="${HOME}/Applications"
+  fi
+
+  rm -rf "${APP_BASE}/Antigravity Proxy.app"
+
+  AGY_ICON=""
+  AGY_FOUND=0
+  for candidate in "/Applications/Antigravity.app" "${HOME}/Applications/Antigravity.app" "${HOME}/Desktop/Antigravity.app"; do
+    if [ -d "${candidate}" ]; then
+      AGY_FOUND=1
+      if [ -f "${candidate}/Contents/Resources/icon.icns" ]; then
+        AGY_ICON="${candidate}/Contents/Resources/icon.icns"
+      fi
+      break
+    fi
+  done
+
+  VSCODE_ICON=""
+  VSCODE_FOUND=0
+  for candidate in "/Applications/Visual Studio Code.app" "${HOME}/Applications/Visual Studio Code.app" "${HOME}/Desktop/Visual Studio Code.app"; do
+    if [ -d "${candidate}" ]; then
+      VSCODE_FOUND=1
+      if [ -f "${candidate}/Contents/Resources/Code.icns" ]; then
+        VSCODE_ICON="${candidate}/Contents/Resources/Code.icns"
+      fi
+      break
+    fi
+  done
+
+  if [ "${AGY_FOUND}" = "1" ] || [ "${VSCODE_FOUND}" = "0" ]; then
+    build_macos_bundle "Antigravity 2.0" "com.krisco.antigravity-2-0" "antigravity" "${AGY_ICON}" "${APP_BASE}"
+  fi
+  if [ "${VSCODE_FOUND}" = "1" ]; then
+    build_macos_bundle "VS Code 2.0" "com.krisco.vscode-2-0" "vscode" "${VSCODE_ICON}" "${APP_BASE}"
+  fi
 else
-  # Linux .desktop entry
   APPS_DIR="${HOME}/.local/share/applications"
   mkdir -p "${APPS_DIR}"
-  DESKTOP_FILE="${APPS_DIR}/antigravity-2-0.desktop"
-  cat > "${DESKTOP_FILE}" <<EOF
+
+  cat > "${APPS_DIR}/antigravity-2-0.desktop" <<EOF
 [Desktop Entry]
 Name=Antigravity 2.0
 Comment=Launch Antigravity through configured proxy
-Exec=${CLI_TARGET} launch --gui %U
+Exec=${CLI_TARGET} launch --target antigravity --gui %U
 Icon=antigravity
 Terminal=false
 Type=Application
 Categories=Development;IDE;
 EOF
-  chmod 644 "${DESKTOP_FILE}"
+  chmod 644 "${APPS_DIR}/antigravity-2-0.desktop"
+  echo "Создан ярлык: ${APPS_DIR}/antigravity-2-0.desktop"
+
+  if command -v code >/dev/null 2>&1 || [ -f "/usr/share/code/code" ] || [ -f "/usr/bin/code" ]; then
+    cat > "${APPS_DIR}/vs-code-2-0.desktop" <<EOF
+[Desktop Entry]
+Name=VS Code 2.0
+Comment=Launch Visual Studio Code through configured proxy
+Exec=${CLI_TARGET} launch --target vscode --gui %U
+Icon=vscode
+Terminal=false
+Type=Application
+Categories=Development;IDE;
+EOF
+    chmod 644 "${APPS_DIR}/vs-code-2-0.desktop"
+    echo "Создан ярлык: ${APPS_DIR}/vs-code-2-0.desktop"
+  fi
+
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
-  echo "Создан ярлык: ${DESKTOP_FILE}"
 fi
 
 echo "Установлена CLI-команда: ${CLI_TARGET}"
@@ -171,13 +216,13 @@ if [ "${1:-}" != "--skip-config" ]; then
 fi
 
 echo ""
-echo "Готово! Запускайте «Antigravity 2.0»."
+echo "Готово! Запускайте «Antigravity 2.0» и/или «VS Code 2.0»."
 echo "Полезные команды:"
-echo "  antigravity-proxy config     — изменить прокси"
-echo "  antigravity-proxy test       — проверить соединение и выходной IP"
-echo "  antigravity-proxy status            — проверить статус прокси-сессии и Kill Switch"
+echo "  antigravity-proxy config             — изменить прокси"
+echo "  antigravity-proxy test               — проверить соединение и выходной IP"
+echo "  antigravity-proxy status             — проверить статус прокси-сессий и Kill Switch"
 echo "  antigravity-proxy kill-switch on|off — включить/выключить Kill Switch (вкл по умолчанию)"
-echo "  antigravity-proxy uninstall         — удалить обёртку Antigravity 2.0"
+echo "  antigravity-proxy uninstall          — удалить обёртки Antigravity 2.0 и VS Code 2.0"
 if [[ ":${PATH}:" != *":${BIN_DIR}:"* ]]; then
   echo ""
   echo "Подсказка: добавьте ~/.local/bin в PATH:"

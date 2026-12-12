@@ -1,4 +1,4 @@
-﻿# Antigravity 2.0 — Windows PowerShell Installer
+﻿# Antigravity 2.0 & VS Code 2.0 — Windows PowerShell Installer
 # Author: KRISCO (Culture Of AI)
 # Usage: irm https://raw.githubusercontent.com/kriscokitchen/antigravity2.0/main/install.ps1 | iex
 
@@ -26,10 +26,10 @@ if ($Version -eq "latest") {
     $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 }
 
-Write-Host "=== Antigravity 2.0 — Установка (Windows/$Arch) ===" -ForegroundColor Cyan
+Write-Host "=== Antigravity 2.0 & VS Code 2.0 — Установка (Windows/$Arch) ===" -ForegroundColor Cyan
 Write-Host ""
 
-# 1. Check that official Antigravity.exe is installed
+# 1. Detect installed editors
 $AntigravityCandidates = @(
     (Join-Path $env:LOCALAPPDATA "Programs\Antigravity\Antigravity.exe"),
     (Join-Path $env:LOCALAPPDATA "Programs\Antigravity IDE\Antigravity IDE.exe"),
@@ -37,8 +37,15 @@ $AntigravityCandidates = @(
     (Join-Path $env:ProgramFiles "Antigravity\Antigravity.exe")
 )
 $AntigravityExe = $AntigravityCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $AntigravityExe) {
-    Write-Warning "Официальный Antigravity.exe не найден в стандартных папках. Убедитесь, что он установлен."
+
+$VSCodeCandidates = @(
+    (Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\Code.exe"),
+    (Join-Path $env:ProgramFiles "Microsoft VS Code\Code.exe")
+)
+$VSCodeExe = $VSCodeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+if (-not $AntigravityExe -and -not $VSCodeExe) {
+    Write-Warning "Ни Antigravity.exe, ни Code.exe не найдены в стандартных папках. Убедитесь, что редактор установлен."
 }
 
 # 2. Download CLI + GUI binaries (GUI has zero console window flash)
@@ -60,34 +67,42 @@ if ($PathEntries -notcontains $InstallDir) {
     $env:Path = "$env:Path;$InstallDir"
 }
 
-# 4. Create Desktop and Start Menu shortcuts ("Antigravity 2.0.lnk")
+# 4. Helper to create Desktop + Start Menu shortcuts
 $WshShell = New-Object -ComObject WScript.Shell
-$DesktopShortcut = Join-Path ([Environment]::GetFolderPath("Desktop")) "Antigravity 2.0.lnk"
-$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Antigravity 2.0.lnk"
-
-foreach ($ShortcutPath in @($DesktopShortcut, $StartMenuShortcut)) {
-    $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-    $Shortcut.TargetPath = $GuiExe
-    $Shortcut.Arguments = "launch --gui"
-    $Shortcut.WorkingDirectory = $InstallDir
-    $Shortcut.Description = "Antigravity 2.0 (Proxy Launcher)"
-    if ($AntigravityExe) {
-        $Shortcut.IconLocation = "$AntigravityExe,0"
+function New-ProxyShortcut($Name, $TargetFlag, $IconExe) {
+    $DesktopPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "$Name.lnk"
+    $StartMenuPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$Name.lnk"
+    foreach ($ShortcutPath in @($DesktopPath, $StartMenuPath)) {
+        $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
+        $Shortcut.TargetPath = $GuiExe
+        $Shortcut.Arguments = "launch --target $TargetFlag --gui"
+        $Shortcut.WorkingDirectory = $InstallDir
+        $Shortcut.Description = "$Name (Proxy Launcher)"
+        if ($IconExe) {
+            $Shortcut.IconLocation = "$IconExe,0"
+        }
+        $Shortcut.Save()
     }
-    $Shortcut.Save()
+    Write-Host "Созданы ярлыки: Рабочий стол и Меню Пуск ($Name)" -ForegroundColor Green
 }
 
-Write-Host "Созданы ярлыки: Рабочий стол и Меню Пуск (Antigravity 2.0)" -ForegroundColor Green
+if ($AntigravityExe -or -not $VSCodeExe) {
+    New-ProxyShortcut "Antigravity 2.0" "antigravity" $AntigravityExe
+}
+if ($VSCodeExe) {
+    New-ProxyShortcut "VS Code 2.0" "vscode" $VSCodeExe
+}
+
 Write-Host ""
 
 # 5. Interactive proxy configuration
 & $CliExe config
 
 Write-Host ""
-Write-Host "Готово! Запускайте «Antigravity 2.0» с Рабочего стола или из Меню Пуск." -ForegroundColor Green
+Write-Host "Готово! Запускайте «Antigravity 2.0» и/или «VS Code 2.0» с Рабочего стола или из Меню Пуск." -ForegroundColor Green
 Write-Host "Полезные команды (в PowerShell):"
-Write-Host "  antigravity-proxy config     — изменить прокси"
-Write-Host "  antigravity-proxy test       — проверить соединение и выходной IP"
-Write-Host "  antigravity-proxy status            — проверить статус прокси-сессии и Kill Switch"
+Write-Host "  antigravity-proxy config             — изменить прокси"
+Write-Host "  antigravity-proxy test               — проверить соединение и выходной IP"
+Write-Host "  antigravity-proxy status             — проверить статус прокси-сессий и Kill Switch"
 Write-Host "  antigravity-proxy kill-switch on|off — включить/выключить Kill Switch (вкл по умолчанию)"
-Write-Host "  antigravity-proxy uninstall         — удалить обёртку Antigravity 2.0"
+Write-Host "  antigravity-proxy uninstall          — удалить обёртки Antigravity 2.0 и VS Code 2.0"

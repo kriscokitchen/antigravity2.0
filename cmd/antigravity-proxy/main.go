@@ -19,17 +19,25 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		return cmdLaunch(false, nil)
+		return cmdLaunch(TargetAntigravity, false, nil)
 	}
 
 	switch args[0] {
 	case "launch":
 		fs := flag.NewFlagSet("launch", flag.ContinueOnError)
 		gui := fs.Bool("gui", false, "Use native OS dialogs")
+		target := fs.String("target", TargetAntigravity, "Target app: antigravity or vscode")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		return cmdLaunch(*gui, fs.Args())
+		return cmdLaunch(normalizeTarget(*target), *gui, fs.Args())
+	case "vscode":
+		fs := flag.NewFlagSet("vscode", flag.ContinueOnError)
+		gui := fs.Bool("gui", false, "Use native OS dialogs")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		return cmdLaunch(TargetVSCode, *gui, fs.Args())
 	case "config":
 		fs := flag.NewFlagSet("config", flag.ContinueOnError)
 		rawURL := fs.String("url", "", "Set proxy URL non-interactively")
@@ -52,12 +60,12 @@ func run(args []string) int {
 		printUsage()
 		return 0
 	default:
-		// If invoked with unknown flag (e.g. --gui directly from shortcut)
 		if strings.HasPrefix(args[0], "-") {
 			fs := flag.NewFlagSet("launch", flag.ContinueOnError)
 			gui := fs.Bool("gui", false, "Use native OS dialogs")
+			target := fs.String("target", TargetAntigravity, "Target app: antigravity or vscode")
 			if err := fs.Parse(args); err == nil {
-				return cmdLaunch(*gui, fs.Args())
+				return cmdLaunch(normalizeTarget(*target), *gui, fs.Args())
 			}
 		}
 		fmt.Fprintf(os.Stderr, "Неизвестная команда: %s\n\n", args[0])
@@ -67,20 +75,21 @@ func run(args []string) int {
 }
 
 func printUsage() {
-	fmt.Println(`Antigravity 2.0 — Proxy Launcher (KRISCO / Culture Of AI)
+	fmt.Println(`Antigravity 2.0 & VS Code 2.0 — Proxy Launcher (KRISCO / Culture Of AI)
 
 Использование:
-  antigravity-proxy launch [--gui]   Запустить Antigravity через прокси
-  antigravity-proxy config [--url …] Настроить или сменить прокси
-  antigravity-proxy test             Проверить соединение и выходной IP
-  antigravity-proxy status           Показать статус прокси-сессии
-  antigravity-proxy kill-switch [on|off] Включить/выключить Kill Switch (по умолчанию вкл)
-  antigravity-proxy uninstall        Удалить обёртку Antigravity 2.0
-  antigravity-proxy version          Показать версию`)
+  antigravity-proxy launch [--target antigravity|vscode] [--gui]
+  antigravity-proxy vscode [--gui]       Быстрый запуск VS Code 2.0 через прокси
+  antigravity-proxy config [--url …]     Настроить или сменить прокси
+  antigravity-proxy test                 Проверить соединение и выходной IP
+  antigravity-proxy status               Показать статус Antigravity 2.0 и VS Code 2.0
+  antigravity-proxy kill-switch [on|off] Включить/выключить Kill Switch (вкл по умолчанию)
+  antigravity-proxy uninstall            Удалить обёртки Antigravity 2.0 и VS Code 2.0
+  antigravity-proxy version              Показать версию`)
 }
 
 func cmdConfig(urlArg string) int {
-	fmt.Println("\n=== Antigravity 2.0 — Настройка прокси ===")
+	fmt.Println("\n=== Antigravity 2.0 & VS Code 2.0 — Настройка прокси ===")
 	reader := bufio.NewReader(os.Stdin)
 	readLine := func(prompt string) string {
 		fmt.Print(prompt)
@@ -137,7 +146,7 @@ func cmdConfig(urlArg string) int {
 	}
 	fmt.Printf("Конфиг сохранён в %s\n", configFile())
 
-	if conflict := checkConflictingVSCodeProxy(); conflict != "" {
+	for _, conflict := range checkConflictingEditorProxies() {
 		fmt.Printf("\nВнимание: найден конфликтный http.proxy в %s.\n", conflict)
 		fmt.Println("Удалите http.proxy из settings.json, чтобы он не перекрывал лаунчер.")
 	}
@@ -169,7 +178,7 @@ func cmdKillSwitch(args []string) int {
 	if len(args) == 0 {
 		cfg, _ := loadConfig()
 		if cfg.KillSwitchEnabled() {
-			fmt.Println("Kill Switch: ВКЛЮЧЁН (при падении прокси Antigravity останавливается, прямой выход заблокирован)")
+			fmt.Println("Kill Switch: ВКЛЮЧЁН (при падении прокси приложение останавливается, прямой выход заблокирован)")
 		} else {
 			fmt.Println("Kill Switch: ВЫКЛЮЧЕН")
 		}
@@ -181,19 +190,40 @@ func cmdKillSwitch(args []string) int {
 			fmt.Fprintf(os.Stderr, "Ошибка: %v\n", err)
 			return 1
 		}
-		fmt.Println("Kill Switch: ВКЛЮЧЁН. Перезапустите Antigravity 2.0, чтобы применить.")
+		fmt.Println("Kill Switch: ВКЛЮЧЁН. Перезапустите Antigravity 2.0 / VS Code 2.0, чтобы применить.")
 		return 0
 	case "off", "0", "false", "выкл":
 		if err := setKillSwitch(false); err != nil {
 			fmt.Fprintf(os.Stderr, "Ошибка: %v\n", err)
 			return 1
 		}
-		fmt.Println("Kill Switch: ВЫКЛЮЧЕН. Перезапустите Antigravity 2.0, чтобы применить.")
+		fmt.Println("Kill Switch: ВЫКЛЮЧЕН. Перезапустите Antigravity 2.0 / VS Code 2.0, чтобы применить.")
 		return 0
 	default:
 		fmt.Fprintln(os.Stderr, "Использование: antigravity-proxy kill-switch [on|off]")
 		return 2
 	}
+}
+
+func printTargetStatus(target string) {
+	label := targetDisplayName(target)
+	if st, err := loadStateFor(target); err == nil && pidAlive(st.LauncherPID) && pidAlive(st.AppPID) {
+		ksActive := "ВКЛ"
+		if !st.KillSwitch {
+			ksActive = "ВЫКЛ"
+		}
+		fmt.Printf("%s: ЗАПУЩЕН через прокси (PID %d, мост 127.0.0.1:%d, Kill Switch: %s)\n", label, st.AppPID, st.BridgePort, ksActive)
+		return
+	}
+	if pids := findRunningAppPIDs(target); len(pids) > 0 {
+		parts := make([]string, len(pids))
+		for i, p := range pids {
+			parts[i] = fmt.Sprintf("%d", p)
+		}
+		fmt.Printf("%s: %s запущен БЕЗ прокси (PID: %s)\n", label, targetOrigName(target), strings.Join(parts, ", "))
+		return
+	}
+	fmt.Printf("%s: не запущен\n", label)
 }
 
 func cmdStatus() int {
@@ -208,31 +238,13 @@ func cmdStatus() int {
 		fmt.Printf("Конфиг: %s (%s)\n", up.MaskedSummary(), configFile())
 		fmt.Printf("Kill Switch: %s\n", ksLabel)
 	}
-
-	if st, err := loadState(); err == nil && pidAlive(st.LauncherPID) && pidAlive(st.AppPID) {
-		ksActive := "ВКЛ"
-		if !st.KillSwitch {
-			ksActive = "ВЫКЛ"
-		}
-		fmt.Printf("Статус: ЗАПУЩЕН через прокси (Antigravity PID %d, локальный мост 127.0.0.1:%d, Kill Switch: %s)\n", st.AppPID, st.BridgePort, ksActive)
-		return 0
-	}
-
-	if pids := findRunningAntigravityPIDs(); len(pids) > 0 {
-		parts := make([]string, len(pids))
-		for i, p := range pids {
-			parts[i] = fmt.Sprintf("%d", p)
-		}
-		fmt.Printf("Статус: Antigravity запущен БЕЗ прокси (PID: %s)\n", strings.Join(parts, ", "))
-		return 0
-	}
-
-	fmt.Println("Статус: не запущен")
+	printTargetStatus(TargetAntigravity)
+	printTargetStatus(TargetVSCode)
 	return 0
 }
 
 func cmdUninstall() int {
-	fmt.Println("Удаление Antigravity 2.0...")
+	fmt.Println("Удаление Antigravity 2.0 и VS Code 2.0...")
 	for _, p := range platformUninstallPaths() {
 		if _, err := os.Stat(p); err == nil {
 			if err := os.RemoveAll(p); err == nil {
@@ -252,7 +264,10 @@ func cmdUninstall() int {
 	return 0
 }
 
-func cmdLaunch(gui bool, extraArgs []string) int {
+func cmdLaunch(target string, gui bool, extraArgs []string) int {
+	displayName := targetDisplayName(target)
+	origName := targetOrigName(target)
+
 	logger, lf := initLogger()
 	if lf != nil {
 		defer lf.Close()
@@ -266,7 +281,7 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 				return 0
 			}
 			if saveErr := saveConfig(raw, ""); saveErr != nil {
-				guiAlert("Antigravity 2.0 — Ошибка", saveErr.Error(), []string{"OK"}, "OK")
+				guiAlert(displayName+" — Ошибка", saveErr.Error(), []string{"OK"}, "OK")
 				continue
 			}
 			cfg, err = loadConfig()
@@ -278,29 +293,28 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 		}
 	}
 
-	appBin := cfg.AppBin
+	appBin := cfg.BinFor(target)
 	if appBin == "" {
-		appBin = detectAntigravityBin()
+		appBin = detectAppBin(target)
 	}
 	if _, statErr := os.Stat(appBin); statErr != nil {
-		// Re-detect in case user moved Antigravity
-		appBin = detectAntigravityBin()
+		appBin = detectAppBin(target)
 	}
 	if appBin == "" {
-		msg := "Не найден установленный Antigravity.\nСначала установите официальное приложение Antigravity."
+		msg := fmt.Sprintf("Не найден установленный %s.\nСначала установите официальное приложение %s.", origName, origName)
 		logger.Println("ERROR:", msg)
 		if gui {
-			guiAlert("Antigravity 2.0", msg, []string{"OK"}, "OK")
+			guiAlert(displayName, msg, []string{"OK"}, "OK")
 		} else {
 			fmt.Fprintln(os.Stderr, msg)
 		}
 		return 1
 	}
 	if _, statErr := os.Stat(appBin); statErr != nil {
-		msg := fmt.Sprintf("Не найден Antigravity по пути:\n%s\n\nСначала установите официальное приложение Antigravity.", appBin)
+		msg := fmt.Sprintf("Не найден %s по пути:\n%s\n\nСначала установите официальное приложение %s.", origName, appBin, origName)
 		logger.Println("ERROR:", msg)
 		if gui {
-			guiAlert("Antigravity 2.0", msg, []string{"OK"}, "OK")
+			guiAlert(displayName, msg, []string{"OK"}, "OK")
 		} else {
 			fmt.Fprintln(os.Stderr, msg)
 		}
@@ -308,19 +322,23 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 	}
 
 	// Single-instance check: already proxied?
-	if st, stErr := loadState(); stErr == nil && pidAlive(st.LauncherPID) && pidAlive(st.AppPID) {
-		logger.Printf("Antigravity 2.0 already active (PID %d); activating window.", st.AppPID)
-		activateAntigravityWindow()
+	if st, stErr := loadStateFor(target); stErr == nil && pidAlive(st.LauncherPID) && pidAlive(st.AppPID) {
+		logger.Printf("%s already active (PID %d); activating window.", displayName, st.AppPID)
+		if len(extraArgs) > 0 {
+			// Pass file/folder args to already-proxied instance
+			_ = exec.Command(appBin, extraArgs...).Start()
+		}
+		activateAppWindow(target)
 		return 0
 	}
 
 	// Single-instance check: running WITHOUT proxy?
-	if existing := findRunningAntigravityPIDs(); len(existing) > 0 {
-		logger.Printf("Unproxied Antigravity already running (PIDs %v)", existing)
+	if existing := findRunningAppPIDs(target); len(existing) > 0 {
+		logger.Printf("Unproxied %s already running (PIDs %v)", origName, existing)
 		if gui {
 			choice := guiAlert(
-				"Antigravity 2.0",
-				"Обычный Antigravity уже запущен без прокси.\n\nИз-за блокировки Electron повторный запуск проигнорирует прокси. Закрыть текущий Antigravity и перезапустить через прокси?",
+				displayName,
+				fmt.Sprintf("Обычный %s уже запущен без прокси.\n\nИз-за блокировки Electron повторный запуск проигнорирует прокси. Закрыть текущий %s и перезапустить через прокси?", origName, origName),
 				[]string{"Отмена", "Перезапустить через Proxy"},
 				"Перезапустить через Proxy",
 			)
@@ -329,18 +347,18 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 			}
 		} else {
 			reader := bufio.NewReader(os.Stdin)
-			fmt.Print("Antigravity уже запущен без прокси. Перезапустить через прокси? [Y/n]: ")
+			fmt.Printf("%s уже запущен без прокси. Перезапустить через прокси? [Y/n]: ", origName)
 			ans, _ := reader.ReadString('\n')
 			ans = strings.ToLower(strings.TrimSpace(ans))
 			if ans == "n" || ans == "no" || ans == "н" || ans == "нет" {
 				return 0
 			}
 		}
-		if !quitRunningAntigravity(7 * time.Second) {
-			msg := "Не удалось закрыть текущий Antigravity. Закройте его вручную и повторите запуск."
+		if !quitRunningApp(target, 7*time.Second) {
+			msg := fmt.Sprintf("Не удалось закрыть текущий %s. Закройте его вручную и повторите запуск.", origName)
 			logger.Println("ERROR:", msg)
 			if gui {
-				guiAlert("Antigravity 2.0", msg, []string{"OK"}, "OK")
+				guiAlert(displayName, msg, []string{"OK"}, "OK")
 			} else {
 				fmt.Fprintln(os.Stderr, msg)
 			}
@@ -357,10 +375,10 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 	killSwitch := cfg.KillSwitchEnabled()
 
 	// Pre-flight check
-	logger.Printf("Testing upstream proxy %s (kill_switch=%v) ...", up.MaskedSummary(), killSwitch)
+	logger.Printf("[%s] Testing upstream proxy %s (kill_switch=%v) ...", target, up.MaskedSummary(), killSwitch)
 	ip, ms, testErr := TestUpstreamProxy(up, 7*time.Second)
 	if testErr != nil {
-		logger.Printf("Proxy pre-flight failed: %v", testErr)
+		logger.Printf("[%s] Proxy pre-flight failed: %v", target, testErr)
 		if gui {
 			var buttons []string
 			var msg string
@@ -371,15 +389,15 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 				buttons = []string{"Отмена", "Изменить прокси", "Запустить всё равно"}
 				msg = fmt.Sprintf("Не удалось подключиться через %s.\n\nОшибка: %v", up.MaskedSummary(), testErr)
 			}
-			choice := guiAlert("Antigravity 2.0 — Прокси недоступен", msg, buttons, "Изменить прокси")
+			choice := guiAlert(displayName+" — Прокси недоступен", msg, buttons, "Изменить прокси")
 			switch choice {
 			case "Изменить прокси":
 				if newURL, ok := guiPromptProxy(cfg.ProxyURL); ok && strings.TrimSpace(newURL) != "" {
-					if saveErr := saveConfig(newURL, appBin); saveErr != nil {
-						guiAlert("Antigravity 2.0 — Ошибка", saveErr.Error(), []string{"OK"}, "OK")
+					if saveErr := saveConfig(newURL, ""); saveErr != nil {
+						guiAlert(displayName+" — Ошибка", saveErr.Error(), []string{"OK"}, "OK")
 						return 1
 					}
-					return cmdLaunch(gui, extraArgs)
+					return cmdLaunch(target, gui, extraArgs)
 				}
 				return 1
 			case "Запустить всё равно":
@@ -394,43 +412,40 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 			return 1
 		}
 	} else {
-		logger.Printf("Proxy OK: exit IP %s (%d ms)", ip, ms)
+		logger.Printf("[%s] Proxy OK: exit IP %s (%d ms)", target, ip, ms)
 	}
 
-	// Signal channel for immediate watchdog re-check when bridge hits upstream errors
 	probeTrigger := make(chan struct{}, 1)
 	onUpstreamErr := func(err error) {
 		if !killSwitch {
 			return
 		}
-		logger.Printf("Bridge upstream error: %v", err)
+		logger.Printf("[%s] Bridge upstream error: %v", target, err)
 		select {
 		case probeTrigger <- struct{}{}:
 		default:
 		}
 	}
 
-	// Start local HTTP CONNECT bridge on ephemeral loopback port
 	bridge := NewLocalBridge(
 		up,
 		func(host string, port int, count int64) {
 			if count <= 25 || count%25 == 0 {
-				logger.Printf("Proxied #%d: %s:%d", count, host, port)
+				logger.Printf("[%s] Proxied #%d: %s:%d", target, count, host, port)
 			}
 		},
 		onUpstreamErr,
 	)
 	port, err := bridge.Start()
 	if err != nil {
-		logger.Printf("Failed to start local bridge: %v", err)
+		logger.Printf("[%s] Failed to start local bridge: %v", target, err)
 		return 1
 	}
 	defer bridge.Stop()
 
 	localProxyURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	logger.Printf("Local bridge listening on %s -> %s", localProxyURL, up.MaskedSummary())
+	logger.Printf("[%s] Local bridge listening on %s -> %s", target, localProxyURL, up.MaskedSummary())
 
-	// Build child environment
 	env := os.Environ()
 	setEnv := func(k, v string) {
 		prefix := k + "="
@@ -447,6 +462,7 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 	}
 	setEnv("NO_PROXY", NoProxyValue)
 	setEnv("no_proxy", NoProxyValue)
+	setEnv("NODE_USE_ENV_PROXY", "1")
 
 	cmdArgs := []string{
 		"--proxy-server=" + localProxyURL,
@@ -462,16 +478,16 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 	cmd := exec.Command(appBin, cmdArgs...)
 	cmd.Env = env
 
-	logger.Printf("Spawning Antigravity: %s %s", appBin, strings.Join(cmdArgs, " "))
+	logger.Printf("[%s] Spawning %s: %s %s", target, origName, appBin, strings.Join(cmdArgs, " "))
 	if err := cmd.Start(); err != nil {
-		logger.Printf("Failed to start Antigravity: %v", err)
+		logger.Printf("[%s] Failed to start %s: %v", target, origName, err)
 		if gui {
-			guiAlert("Antigravity 2.0 — Ошибка запуска", err.Error(), []string{"OK"}, "OK")
+			guiAlert(displayName+" — Ошибка запуска", err.Error(), []string{"OK"}, "OK")
 		}
 		return 1
 	}
 
-	saveState(&State{
+	saveStateFor(target, &State{
 		LauncherPID: os.Getpid(),
 		AppPID:      cmd.Process.Pid,
 		BridgePort:  port,
@@ -479,9 +495,8 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 		KillSwitch:  killSwitch,
 		StartedAt:   time.Now().Unix(),
 	})
-	defer clearState()
+	defer clearStateFor(target)
 
-	// Forward termination signals cleanly
 	stopWatchdog := make(chan struct{})
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -495,8 +510,6 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 		}
 	}()
 
-	// Active Kill Switch Watchdog: checks upstream proxy health periodically and on bridge errors.
-	// If 2 consecutive checks fail, immediately drops all bridge tunnels and stops Antigravity.
 	var killSwitchTriggered atomic.Bool
 	if killSwitch {
 		go func() {
@@ -509,7 +522,6 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 					return
 				case <-ticker.C:
 				case <-probeTrigger:
-					// Small debounce so brief reconnects don't false-trigger
 					select {
 					case <-stopWatchdog:
 						return
@@ -519,12 +531,12 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 
 				if err := QuickCheckUpstream(up, 6*time.Second); err != nil {
 					failures++
-					logger.Printf("Kill Switch health-check failed (%d/2): %v", failures, err)
+					logger.Printf("[%s] Kill Switch health-check failed (%d/2): %v", target, failures, err)
 					if failures >= 2 {
 						killSwitchTriggered.Store(true)
-						logger.Printf("KILL SWITCH TRIGGERED: blocking bridge and stopping Antigravity (PID %d)", cmd.Process.Pid)
+						logger.Printf("[%s] KILL SWITCH TRIGGERED: blocking bridge and stopping %s (PID %d)", target, origName, cmd.Process.Pid)
 						bridge.ActivateKillSwitch()
-						if !quitRunningAntigravity(4 * time.Second) {
+						if !quitRunningApp(target, 4*time.Second) {
 							if cmd.Process != nil {
 								_ = cmd.Process.Kill()
 							}
@@ -533,7 +545,7 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 					}
 				} else {
 					if failures > 0 {
-						logger.Println("Kill Switch health-check recovered.")
+						logger.Printf("[%s] Kill Switch health-check recovered.", target)
 					}
 					failures = 0
 				}
@@ -547,13 +559,15 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 	if killSwitchTriggered.Load() {
 		msg := fmt.Sprintf(
 			"Kill Switch сработал: прокси (%s) перестал отвечать.\n\n"+
-				"Antigravity остановлен, чтобы трафик не ушёл напрямую мимо прокси. "+
-				"Проверьте прокси командой «antigravity-proxy test» и запустите Antigravity 2.0 снова.",
+				"%s остановлен, чтобы трафик не ушёл напрямую мимо прокси. "+
+				"Проверьте прокси командой «antigravity-proxy test» и запустите %s снова.",
 			up.MaskedSummary(),
+			origName,
+			displayName,
 		)
-		logger.Println("INFO: Showing Kill Switch notification to user.")
+		logger.Printf("[%s] INFO: Showing Kill Switch notification to user.", target)
 		if gui {
-			guiAlert("Antigravity 2.0 — Kill Switch", msg, []string{"OK"}, "OK")
+			guiAlert(displayName+" — Kill Switch", msg, []string{"OK"}, "OK")
 		} else {
 			fmt.Fprintln(os.Stderr, "\n"+msg)
 		}
@@ -561,9 +575,9 @@ func cmdLaunch(gui bool, extraArgs []string) int {
 	}
 
 	if waitErr != nil {
-		logger.Printf("Antigravity exited: %v", waitErr)
+		logger.Printf("[%s] %s exited: %v", target, origName, waitErr)
 	} else {
-		logger.Println("Antigravity exited cleanly.")
+		logger.Printf("[%s] %s exited cleanly.", target, origName)
 	}
 	return 0
 }

@@ -12,23 +12,28 @@ import (
 	"time"
 )
 
-func detectAntigravityBin() string {
+func detectAppBin(target string) string {
+	home, _ := os.UserHomeDir()
+	if target == TargetVSCode {
+		if p, err := exec.LookPath("code"); err == nil {
+			return p
+		}
+		for _, p := range []string{"/usr/share/code/code", "/usr/bin/code", "/opt/visual-studio-code/code", "/snap/bin/code"} {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		return ""
+	}
+
 	if p, err := exec.LookPath("antigravity"); err == nil {
 		return p
 	}
-	home, _ := os.UserHomeDir()
-	candidates := []string{
-		"/opt/Antigravity/antigravity",
-		"/opt/antigravity/antigravity",
-		"/usr/bin/antigravity",
-		"/usr/share/antigravity/antigravity",
-	}
-	for _, p := range candidates {
+	for _, p := range []string{"/opt/Antigravity/antigravity", "/opt/antigravity/antigravity", "/usr/bin/antigravity", "/usr/share/antigravity/antigravity"} {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 	}
-	// Check AppImages in ~/Applications
 	matches, _ := filepath.Glob(filepath.Join(home, "Applications", "*Antigravity*.AppImage"))
 	if len(matches) > 0 {
 		return matches[0]
@@ -43,7 +48,7 @@ func pidAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-func findRunningAntigravityPIDs() []int {
+func findRunningAppPIDs(target string) []int {
 	out, err := exec.Command("ps", "-axo", "pid=,args=").Output()
 	if err != nil {
 		return nil
@@ -65,34 +70,44 @@ func findRunningAntigravityPIDs() []int {
 		}
 		args := strings.Join(fields[1:], " ")
 		lower := strings.ToLower(args)
-		if strings.Contains(lower, "antigravity") &&
-			!strings.Contains(lower, "antigravity-proxy") &&
-			!strings.Contains(lower, "--type=") &&
-			!strings.Contains(lower, "language_server") {
-			pids = append(pids, pid)
+		if strings.Contains(lower, "antigravity-proxy") || strings.Contains(lower, "--type=") {
+			continue
+		}
+		if target == TargetVSCode {
+			if strings.Contains(lower, "/code/code") || strings.HasSuffix(fields[1], "/code") {
+				pids = append(pids, pid)
+			}
+		} else {
+			if strings.Contains(lower, "antigravity") && !strings.Contains(lower, "language_server") {
+				pids = append(pids, pid)
+			}
 		}
 	}
 	return pids
 }
 
-func activateAntigravityWindow() {
+func activateAppWindow(target string) {
 	if _, err := exec.LookPath("wmctrl"); err == nil {
-		_ = exec.Command("wmctrl", "-a", "Antigravity").Run()
+		name := "Antigravity"
+		if target == TargetVSCode {
+			name = "Visual Studio Code"
+		}
+		_ = exec.Command("wmctrl", "-a", name).Run()
 	}
 }
 
-func quitRunningAntigravity(timeout time.Duration) bool {
-	for _, pid := range findRunningAntigravityPIDs() {
+func quitRunningApp(target string, timeout time.Duration) bool {
+	for _, pid := range findRunningAppPIDs(target) {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if len(findRunningAntigravityPIDs()) == 0 {
+		if len(findRunningAppPIDs(target)) == 0 {
 			return true
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	return len(findRunningAntigravityPIDs()) == 0
+	return len(findRunningAppPIDs(target)) == 0
 }
 
 func guiAlert(title, message string, buttons []string, defaultBtn string) string {
@@ -114,7 +129,7 @@ func guiAlert(title, message string, buttons []string, defaultBtn string) string
 func guiPromptProxy(defaultURL string) (string, bool) {
 	if _, err := exec.LookPath("zenity"); err == nil {
 		out, err := exec.Command("zenity", "--entry",
-			"--title=Antigravity 2.0 — Настройка",
+			"--title=Настройка прокси",
 			"--text=Введите адрес прокси (socks5://login:pass@ip:port или http://...):",
 			"--entry-text="+defaultURL).Output()
 		if err == nil {
@@ -128,6 +143,7 @@ func platformUninstallPaths() []string {
 	home, _ := os.UserHomeDir()
 	return []string{
 		filepath.Join(home, ".local", "share", "applications", "antigravity-2-0.desktop"),
+		filepath.Join(home, ".local", "share", "applications", "vs-code-2-0.desktop"),
 		filepath.Join(home, ".local", "bin", "antigravity-proxy"),
 		filepath.Join(home, ".local", "share", "antigravity-proxy"),
 	}

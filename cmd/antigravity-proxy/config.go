@@ -7,19 +7,47 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
 const (
-	AppVersion        = "2.1.0"
+	AppVersion        = "2.2.0"
 	NoProxyValue      = "localhost,127.0.0.1,::1,.local"
 	ChromiumBypass    = "localhost;127.0.0.1;[::1];<local>"
 	ChromiumHostRules = "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1"
+
+	TargetAntigravity = "antigravity"
+	TargetVSCode      = "vscode"
 )
+
+func normalizeTarget(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "vscode", "code", "vs-code":
+		return TargetVSCode
+	default:
+		return TargetAntigravity
+	}
+}
+
+func targetDisplayName(target string) string {
+	if target == TargetVSCode {
+		return "VS Code 2.0"
+	}
+	return "Antigravity 2.0"
+}
+
+func targetOrigName(target string) string {
+	if target == TargetVSCode {
+		return "VS Code"
+	}
+	return "Antigravity"
+}
 
 type Config struct {
 	ProxyURL   string `json:"proxy_url"`
 	AppBin     string `json:"app_bin"`
+	VSCodeBin  string `json:"vscode_bin,omitempty"`
 	KillSwitch *bool  `json:"kill_switch,omitempty"`
 	UpdatedAt  int64  `json:"updated_at"`
 }
@@ -31,7 +59,18 @@ func (c *Config) KillSwitchEnabled() bool {
 	return *c.KillSwitch
 }
 
+func (c *Config) BinFor(target string) string {
+	if c == nil {
+		return ""
+	}
+	if target == TargetVSCode {
+		return c.VSCodeBin
+	}
+	return c.AppBin
+}
+
 type State struct {
+	Target      string `json:"target,omitempty"`
 	LauncherPID int    `json:"launcher_pid"`
 	AppPID      int    `json:"app_pid"`
 	BridgePort  int    `json:"bridge_port"`
@@ -51,8 +90,14 @@ func configDir() string {
 }
 
 func configFile() string { return filepath.Join(configDir(), "config.json") }
-func stateFile() string  { return filepath.Join(configDir(), "state.json") }
 func logFile() string    { return filepath.Join(configDir(), "launcher.log") }
+
+func stateFileFor(target string) string {
+	if target == TargetVSCode {
+		return filepath.Join(configDir(), "state-vscode.json")
+	}
+	return filepath.Join(configDir(), "state.json")
+}
 
 func ensureConfigDir() error {
 	dir := configDir()
@@ -93,16 +138,24 @@ func saveConfig(proxyURL, appBin string) error {
 	if err := ensureConfigDir(); err != nil {
 		return err
 	}
+	prev, _ := loadConfig()
 	if appBin == "" {
-		appBin = detectAntigravityBin()
+		appBin = detectAppBin(TargetAntigravity)
+	}
+	vscodeBin := ""
+	if prev != nil && prev.VSCodeBin != "" {
+		vscodeBin = prev.VSCodeBin
+	} else {
+		vscodeBin = detectAppBin(TargetVSCode)
 	}
 	ks := true
-	if prev, err := loadConfig(); err == nil && prev != nil && prev.KillSwitch != nil {
+	if prev != nil && prev.KillSwitch != nil {
 		ks = *prev.KillSwitch
 	}
 	cfg := Config{
 		ProxyURL:   proxyURL,
 		AppBin:     appBin,
+		VSCodeBin:  vscodeBin,
 		KillSwitch: &ks,
 		UpdatedAt:  time.Now().Unix(),
 	}
@@ -138,8 +191,8 @@ func writeConfigStruct(cfg *Config) error {
 	return nil
 }
 
-func loadState() (*State, error) {
-	data, err := os.ReadFile(stateFile())
+func loadStateFor(target string) (*State, error) {
+	data, err := os.ReadFile(stateFileFor(target))
 	if err != nil {
 		return nil, err
 	}
@@ -150,39 +203,44 @@ func loadState() (*State, error) {
 	return &st, nil
 }
 
-func saveState(st *State) {
+func saveStateFor(target string, st *State) {
 	_ = ensureConfigDir()
+	st.Target = target
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(stateFile(), data, 0o600)
+	_ = os.WriteFile(stateFileFor(target), data, 0o600)
 }
 
-func clearState() {
-	_ = os.Remove(stateFile())
+func clearStateFor(target string) {
+	_ = os.Remove(stateFileFor(target))
 }
 
-func checkConflictingVSCodeProxy() string {
+func checkConflictingEditorProxies() []string {
 	home, _ := os.UserHomeDir()
 	var candidates []string
 	switch runtime.GOOS {
 	case "darwin":
 		candidates = []string{
 			filepath.Join(home, "Library", "Application Support", "Antigravity", "User", "settings.json"),
+			filepath.Join(home, "Library", "Application Support", "Code", "User", "settings.json"),
 			filepath.Join(home, ".config", "Antigravity", "User", "settings.json"),
 		}
 	case "windows":
 		if appData := os.Getenv("APPDATA"); appData != "" {
 			candidates = []string{
 				filepath.Join(appData, "Antigravity", "User", "settings.json"),
+				filepath.Join(appData, "Code", "User", "settings.json"),
 			}
 		}
 	default:
 		candidates = []string{
 			filepath.Join(home, ".config", "Antigravity", "User", "settings.json"),
+			filepath.Join(home, ".config", "Code", "User", "settings.json"),
 		}
 	}
+	var found []string
 	for _, p := range candidates {
 		raw, err := os.ReadFile(p)
 		if err != nil {
@@ -191,9 +249,9 @@ func checkConflictingVSCodeProxy() string {
 		var m map[string]any
 		if json.Unmarshal(raw, &m) == nil {
 			if v, ok := m["http.proxy"].(string); ok && v != "" {
-				return fmt.Sprintf("%s (http.proxy = %s)", p, v)
+				found = append(found, fmt.Sprintf("%s (http.proxy = %s)", p, v))
 			}
 		}
 	}
-	return ""
+	return found
 }
