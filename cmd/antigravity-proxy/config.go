@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	AppVersion        = "2.2.0"
+	AppVersion        = "2.2.1"
 	NoProxyValue      = "localhost,127.0.0.1,::1,.local"
 	ChromiumBypass    = "localhost;127.0.0.1;[::1];<local>"
 	ChromiumHostRules = "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1"

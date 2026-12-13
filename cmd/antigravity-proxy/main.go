@@ -374,9 +374,9 @@ func cmdLaunch(target string, gui bool, extraArgs []string) int {
 
 	killSwitch := cfg.KillSwitchEnabled()
 
-	// Pre-flight check
+	// Pre-flight check against Google's gstatic.com:443 with 1 retry
 	logger.Printf("[%s] Testing upstream proxy %s (kill_switch=%v) ...", target, up.MaskedSummary(), killSwitch)
-	ip, ms, testErr := TestUpstreamProxy(up, 7*time.Second)
+	ms, testErr := PreFlightCheckUpstream(up, 8*time.Second)
 	if testErr != nil {
 		logger.Printf("[%s] Proxy pre-flight failed: %v", target, testErr)
 		if gui {
@@ -412,7 +412,7 @@ func cmdLaunch(target string, gui bool, extraArgs []string) int {
 			return 1
 		}
 	} else {
-		logger.Printf("[%s] Proxy OK: exit IP %s (%d ms)", target, ip, ms)
+		logger.Printf("[%s] Proxy pre-flight OK (%d ms)", target, ms)
 	}
 
 	probeTrigger := make(chan struct{}, 1)

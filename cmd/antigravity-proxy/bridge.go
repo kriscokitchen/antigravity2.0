@@ -528,8 +528,27 @@ func QuickCheckUpstream(up *UpstreamProxy, timeout time.Duration) error {
 	return nil
 }
 
+// PreFlightCheckUpstream verifies upstream proxy reachability on app launch
+// against Google's gstatic.com:443 with 1 automatic retry so cold-start hiccups
+// or slow third-party IP echo services do not cause false launch failures.
+func PreFlightCheckUpstream(up *UpstreamProxy, perAttemptTimeout time.Duration) (int64, error) {
+	t0 := time.Now()
+	var lastErr error
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := QuickCheckUpstream(up, perAttemptTimeout); err == nil {
+			return time.Since(t0).Milliseconds(), nil
+		} else {
+			lastErr = err
+			if attempt == 1 {
+				time.Sleep(600 * time.Millisecond)
+			}
+		}
+	}
+	return time.Since(t0).Milliseconds(), lastErr
+}
+
 // TestUpstreamProxy starts a temporary LocalBridge and performs a real HTTPS GET
-// to api.ipify.org through it, returning (exitIP, latencyMS, err).
+// to an IP echo endpoint through it, returning (exitIP, latencyMS, err).
 func TestUpstreamProxy(up *UpstreamProxy, timeout time.Duration) (string, int64, error) {
 	t0 := time.Now()
 	bridge := NewLocalBridge(up, nil, nil)
@@ -547,29 +566,39 @@ func TestUpstreamProxy(up *UpstreamProxy, timeout time.Duration) (string, int64,
 		},
 	}
 
-	req, _ := http.NewRequest(http.MethodGet, "https://api.ipify.org/?format=json", nil)
-	req.Header.Set("User-Agent", "antigravity-proxy/2.0")
-
-	resp, err := client.Do(req)
-	ms := time.Since(t0).Milliseconds()
-	if err != nil {
-		return "", ms, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		return "", ms, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", ms, fmt.Errorf("unexpected HTTP status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	endpoints := []string{
+		"https://api.ipify.org/?format=json",
+		"https://ifconfig.me/ip",
 	}
 
-	var parsed struct {
-		IP string `json:"ip"`
+	var lastErr error
+	for _, ep := range endpoints {
+		req, _ := http.NewRequest(http.MethodGet, ep, nil)
+		req.Header.Set("User-Agent", "antigravity-proxy/2.2")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			lastErr = fmt.Errorf("unexpected HTTP status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			continue
+		}
+		ms := time.Since(t0).Milliseconds()
+		var parsed struct {
+			IP string `json:"ip"`
+		}
+		if err := json.Unmarshal(body, &parsed); err == nil && parsed.IP != "" {
+			return parsed.IP, ms, nil
+		}
+		return strings.TrimSpace(string(body)), ms, nil
 	}
-	if err := json.Unmarshal(body, &parsed); err == nil && parsed.IP != "" {
-		return parsed.IP, ms, nil
-	}
-	return strings.TrimSpace(string(body)), ms, nil
+	return "", time.Since(t0).Milliseconds(), lastErr
 }
