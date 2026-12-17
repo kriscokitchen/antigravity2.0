@@ -94,7 +94,7 @@ antigravity-proxy status
 antigravity-proxy kill-switch
 ```
 
-- [ ] `version` → `antigravity-proxy 2.2.1 (KRISCO / Culture Of AI)`.
+- [ ] `version` → строка с версией `antigravity-proxy 2.2.1`.
 - [ ] `test` → `OK | Выходной IP: ... | Задержка: ... мс`.
 - [ ] `status` → `Конфиг: socks5://login:***@ip:port (...)`, `Kill Switch: ВКЛ`, строки редакторов `не запущен`.
 - [ ] `kill-switch` → `Kill Switch: ВКЛЮЧЁН`.
@@ -138,7 +138,7 @@ antigravity-proxy kill-switch
 ### Полный цикл: проверь и установи (основной промт для агента с терминалом)
 
 ```text
-Ты — инженер настройки среды Culture of AI. Проверь мой компьютер по чеклисту Antigravity 2.0 / VS Code 2.0 (репозиторий kriscokitchen/antigravity2.0, файл CHECKLIST.md) и установи обёртку, если её ещё нет.
+Ты — инженер настройки среды. Проверь мой компьютер по чеклисту Antigravity 2.0 / VS Code 2.0 (репозиторий kriscokitchen/antigravity2.0, файл CHECKLIST.md) и установи обёртку, если её ещё нет.
 
 Правила:
 1. Факт — только вывод команды. Нет вывода — «не проверено».
