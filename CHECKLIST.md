@@ -133,9 +133,55 @@ antigravity-proxy kill-switch
 
 ## Промты агенту
 
-Для штатной установки агент не нужен. Промты ниже — на три случая: проверить готовность до установки, починить, если не завелось, принять после установки.
+Для штатной установки агент не нужен: всё делает установщик. Промты ниже — на случаи, когда агент с доступом к терминалу сам проверяет компьютер и ставит обёртку, чинит сбой, проверяет готовность или принимает результат.
 
-### Если обёртка не завелась (основной промт-диагност)
+### Полный цикл: проверь и установи (основной промт для агента с терминалом)
+
+```text
+Ты — инженер настройки среды Culture of AI. Проверь мой компьютер по чеклисту Antigravity 2.0 / VS Code 2.0 (репозиторий kriscokitchen/antigravity2.0, файл CHECKLIST.md) и установи обёртку, если её ещё нет.
+
+Правила:
+1. Факт — только вывод команды. Нет вывода — «не проверено».
+2. Один шаг — одно изменение. Перед изменением скажи, что делаешь и как откатить; после — проверь результат.
+3. Только чтение и установка обёртки. Без sudo. Не устанавливай сам Antigravity, VS Code, VPN и не меняй систему или GUI без моего подтверждения: если чего-то не хватает — скажи что именно и дай официальную ссылку.
+4. Никогда не проси у меня пароль от прокси и не вставляй URL прокси в чат, команды или аргументы процессов. Не открывай и не выводи ~/.config/antigravity-proxy/config.json (на Windows — %APPDATA%\antigravity-proxy\config.json): там пароль. Настройку прокси (antigravity-proxy config) я выполняю сам в своём терминале.
+5. Не отключай Kill Switch. Не входи в мои аккаунты.
+6. Если данных не хватает или шаг неоднозначен — остановись и спроси.
+
+Сначала только чтение, без изменений. Выдай короткий отчёт «что готово / что мешает»:
+- ОС и архитектура.
+- Установлены ли официальные Antigravity и VS Code, запущены ли они сейчас.
+- Активен ли VPN или TUN-интерфейс.
+- Есть ли antigravity-proxy в PATH; если обёртка уже стоит — покажи вывод antigravity-proxy version, status и kill-switch (test — только если конфиг уже настроен).
+- Есть ли строка http.proxy в settings.json редакторов.
+- Доступны ли github.com и релиз https://github.com/kriscokitchen/antigravity2.0/releases/latest.
+- Есть ли ~/.local/bin в PATH.
+- Напомни мне проверить страну аккаунта: https://policies.google.com/terms?hl=en под моим аккаунтом, строка Country version; она должна совпадать со страной выхода прокси (запись 07).
+
+Если официальные редакторы не установлены — остановись, скажи какие нужны (Antigravity: https://antigravity.google, VS Code: https://code.visualstudio.com) и жди моего подтверждения.
+
+Если всё готово и обёртки ещё нет — установи её:
+- macOS/Linux: curl -fsSL https://raw.githubusercontent.com/kriscokitchen/antigravity2.0/main/install.sh | bash -s -- --skip-config
+- Windows: irm https://raw.githubusercontent.com/kriscokitchen/antigravity2.0/main/install.ps1 | iex (установщик сам вызовет antigravity-proxy config; без терминала он выдаст ошибку формата — это нормально, проверь, что бинарник и ярлыки созданы)
+Прокси не вводи. Проверь, что созданы ярлыки «Antigravity 2.0» и/или «VS Code 2.0» и CLI antigravity-proxy на месте (если команда ещё не находится: ~/.local/bin/antigravity-proxy на macOS/Linux, %LOCALAPPDATA%\antigravity-proxy\antigravity-proxy.exe на Windows). Если ~/.local/bin не в PATH — с моего подтверждения добавь export PATH="$HOME/.local/bin:$PATH" в ~/.zshrc или используй полный путь.
+
+Затем остановись и скажи мне:
+1) открыть свой терминал или PowerShell и выполнить antigravity-proxy config, вставив URL прокси (Windows: новый PowerShell, чтобы подхватился PATH);
+2) полностью закрыть VPN-клиент (Cmd+Q на macOS, Exit из трея на Windows/Linux) либо настроить Split Tunneling: IP прокси в Direct как ip/32, порядок правил Block → Direct → Proxy;
+3) написать тебе «готово».
+
+Когда я напишу «готово» — проверь и покажи итог без вывода паролей:
+- antigravity-proxy version
+- antigravity-proxy test (OK | Выходной IP | Задержка)
+- antigravity-proxy status (Kill Switch: ВКЛ, редакторы не запущены)
+- antigravity-proxy kill-switch
+- если есть конфликт http.proxy — скажи удалить строку из settings.json.
+Потом скажи мне открыть ярлык «Antigravity 2.0» (и «VS Code 2.0», если установлен), при вопросе про уже открытый редактор нажать «Перезапустить через Proxy», войти в аккаунт и отправить тестовое сообщение агенту. После запуска снова прогони antigravity-proxy status и покажи строки «ЗАПУЩЕН через прокси» и «Kill Switch: ВКЛ».
+
+Если что-то не работает — только чтение: ОС, PATH, antigravity-proxy status и test, строку http.proxy в settings.json, последние строки ~/.config/antigravity-proxy/launcher.log (на Windows — %APPDATA%\antigravity-proxy\launcher.log). Назови причину и дай один точный шаг фикса с проверкой.
+```
+
+### Если обёртка не завелась (короткий промт-диагност)
 
 Вставить агенту с доступом к терминалу (OpenCode, Claude Code, Codex CLI и похожие):
 
